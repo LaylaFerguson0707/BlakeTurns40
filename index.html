@@ -13,7 +13,7 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
 import {getAuth,signInAnonymously} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import {getDatabase,ref,set,get,update,onValue,runTransaction} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
-const firebaseConfig={apiKey:'AIzaSyDOQQMcWh-gKz-IKs_eu9Tvp5ocmChnqSM',authDomain:'blake-40-trivia.firebaseapp.com',databaseURL:'https://blake-40-trivia-default-rtdb.firebaseio.com',projectId:'blake-40-trivia',storageBucket:'blake-40-trivia.firebasestorage.app',messagingSenderId:'635408485597',appId:'1:635408485597:web:de53c70ea46b75bd78df34'};
+const firebaseConfig={apiKey: "AIzaSyDOQQMcWh-gKz-IKs_eu9Tvp5ocmChnqSM",,authDomain:'blake-40-trivia.firebaseapp.com',databaseURL:'https://blake-40-trivia-default-rtdb.firebaseio.com',projectId:'blake-40-trivia',storageBucket:'blake-40-trivia.firebasestorage.app',messagingSenderId:'635408485597',appId:'1:635408485597:web:de53c70ea46b75bd78df34'};
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getDatabase(app);let uid='',room='',role='',player='',roomData=null,stopListen=null;
 const Q=[
 ['ARTS & CULTURE',[

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AGING IS A SLOW AND PAINFUL PROCESS! — Blake Turns 40</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Anton&family=Space+Mono:wght@400;700&family=Barlow+Condensed:wght@700;900&display=swap');
@@ -90,10 +91,14 @@ $("hostBtn").onclick=()=>{
   // Display the QR immediately; do not wait for the multiplayer connection.
   const joinUrl=new URL(window.location.href);
   joinUrl.search="";joinUrl.hash="";joinUrl.searchParams.set("join",short);
-  const qr=document.createElement("img");
-  qr.alt="Scan to join this trivia room";
-  qr.src="https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=8&data="+encodeURIComponent(joinUrl.toString());
-  $("joinQr").innerHTML="";$("joinQr").appendChild(qr);
+  const qrBox=$("joinQr");
+  qrBox.innerHTML="";
+  if(typeof QRCode!=="undefined"){
+    new QRCode(qrBox,{text:joinUrl.toString(),width:140,height:140,colorDark:"#000000",colorLight:"#ffffff",correctLevel:QRCode.CorrectLevel.M});
+  }else{
+    qrBox.textContent="QR library unavailable. Use this join link:";
+    const fallback=document.createElement("a");fallback.href=joinUrl.toString();fallback.textContent=joinUrl.toString();fallback.style.cssText="display:block;color:#111;font:10px monospace;overflow-wrap:anywhere";qrBox.appendChild(fallback);
+  }
 
   if(typeof Peer==="undefined"){
     $("hostStatus").textContent="The multiplayer library did not load. The QR code is visible, but players cannot join until the connection is available.";

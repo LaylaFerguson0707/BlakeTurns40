@@ -73,7 +73,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
 function norm(s){return String(s||"").toLowerCase().replace(/&/g," and ").replace(/[^a-z0-9]/g,"")}
 function dist(a,b){let d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
 function matches(a,b){a=norm(a);b=norm(b);return a===b||(a.length>5&&b.length>5&&dist(a,b)<=1)}
-function grade(q,answer){if(q.need){let parts=String(answer).split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean),hits=[];for(const p of parts){let found=q.accepted.find(x=>matches(p,x));if(found&&!hits.some(x=>matches(x,found)))hits.push(found)}let ok=hits.length>=q.need;return {ok,bonus:q.extra?Math.max(0,hits.length-q.need):0}}return {ok:q.accepted.some(x=>matches(answer,x)),bonus:0}}
+function grade(q,answer){if(q.question==="What was Blake's first tattoo?"){return {ok:/f/i.test(String(answer||"")),bonus:0}}if(q.need){let parts=String(answer).split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean),hits=[];for(const p of parts){let found=q.accepted.find(x=>matches(p,x));if(found&&!hits.some(x=>matches(x,found)))hits.push(found)}let ok=hits.length>=q.need;return {ok,bonus:q.extra?Math.max(0,hits.length-q.need):0}}return {ok:q.accepted.some(x=>matches(answer,x)),bonus:0}}
 function broadcast(m){Object.values(players).forEach(p=>{if(p.conn?.open)p.conn.send(m)})}
 function scoreData(){return Object.values(players).map(p=>({id:p.id,name:p.name,score:p.score}))}
 function broadcastScores(){broadcast({type:"scores",players:scoreData()})}

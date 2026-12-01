@@ -68,6 +68,25 @@ const categories=[
 ];
 const qs=categories.flatMap((c,ci)=>c[1].map((q,qi)=>({cat:c[0],ci,qi,headline:q[0],question:q[1],answer:q[2],accepted:q[3],need:q[4]||0,extra:!!q[5]})));
 let peer,host=false,roomCode="",players={},conn,myId="",myName="",index=-1,wager=0,used={},revealed=false;
+const PLAYER_TOKEN_KEY="blake40-player-token";
+let playerToken=localStorage.getItem(PLAYER_TOKEN_KEY);
+if(!playerToken){playerToken=(crypto.randomUUID?crypto.randomUUID():"p"+Math.random().toString(36).slice(2)+Date.now().toString(36));localStorage.setItem(PLAYER_TOKEN_KEY,playerToken)}
+let audioContext;
+function playReaction(correct){
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
+    audioContext=audioContext||new AC();if(audioContext.state==="suspended")audioContext.resume();
+    const t=audioContext.currentTime;
+    if(correct){
+      // Bright ascending crowd-cheer fanfare.
+      [523.25,659.25,783.99,1046.5].forEach((f,i)=>{const o=audioContext.createOscillator(),g=audioContext.createGain();o.type="triangle";o.frequency.setValueAtTime(f,t+i*.105);g.gain.setValueAtTime(.0001,t+i*.105);g.gain.exponentialRampToValueAtTime(.16,t+i*.105+.025);g.gain.exponentialRampToValueAtTime(.0001,t+i*.105+.42);o.connect(g);g.connect(audioContext.destination);o.start(t+i*.105);o.stop(t+i*.105+.44)});
+      const o=audioContext.createOscillator(),g=audioContext.createGain();o.type="sawtooth";o.frequency.setValueAtTime(180,t);o.frequency.exponentialRampToValueAtTime(520,t+.55);g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(.045,t+.12);g.gain.exponentialRampToValueAtTime(.0001,t+.72);o.connect(g);g.connect(audioContext.destination);o.start(t);o.stop(t+.73);
+    }else{
+      // Low, descending double-tone boo.
+      [112,106].forEach((f,i)=>{const o=audioContext.createOscillator(),g=audioContext.createGain();o.type="sawtooth";o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*.58,t+.62);g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(.13,t+.05);g.gain.setValueAtTime(.13,t+.35);g.gain.exponentialRampToValueAtTime(.0001,t+.72);o.connect(g);g.connect(audioContext.destination);o.start(t+i*.018);o.stop(t+.74)});
+    }
+  }catch(e){/* Sound is optional; gameplay continues if audio is unavailable. */}
+}
 const screens=["home","hostSetup","joinSetup","hostGame","playerGame","finalHost","finalPlayer","winnerScreen"];
 function screen(id){screens.forEach(s=>$(s).classList.toggle("hidden",s!==id))}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
@@ -78,7 +97,7 @@ function grade(q,answer){if(q.question==="What was Blake's first tattoo?"){retur
 function broadcast(m){Object.values(players).forEach(p=>{if(p.conn?.open)p.conn.send(m)})}
 function scoreData(){return Object.values(players).map(p=>({id:p.id,name:p.name,score:p.score}))}
 function broadcastScores(){broadcast({type:"scores",players:scoreData()})}
-function renderHostPlayers(){$("hostPlayers").innerHTML=Object.values(players).map(p=>`<div class="person"><b>${esc(p.name)}</b><span>CONNECTED</span></div>`).join("")||'<div class="small">Waiting for players...</div>';$("startBtn").disabled=!Object.keys(players).length}
+function renderHostPlayers(){$("hostPlayers").innerHTML=Object.values(players).map(p=>`<div class="person"><b>${esc(p.name)}</b><span>${p.connected===false?"DISCONNECTED · CAN REJOIN":"CONNECTED"}</span></div>`).join("")||'<div class="small">Waiting for players...</div>';$("startBtn").disabled=!Object.keys(players).length}
 $("hostBtn").onclick=()=>{
   host=true;screen("hostSetup");
   $("hostStatus").textContent="Connecting to the game network...";
@@ -109,23 +128,40 @@ $("hostBtn").onclick=()=>{
   const timeout=setTimeout(()=>{if(!connected){$("hostStatus").textContent="The QR code is ready, but the game network has not connected yet.";$("hostStatus").classList.add("error");}},15000);
   peer.on("open",()=>{connected=true;clearTimeout(timeout);$("hostStatus").textContent="Room is ready. Players can scan the QR code or enter the room code.";$("hostStatus").classList.remove("error");});
   peer.on("connection",c=>{
+    let playerKey=null;
     c.on("data",m=>{
-      if(m.type==="join"){players[c.peer]={id:c.peer,name:String(m.name||"Player").slice(0,18),score:0,used:{},conn:c};c.send({type:"welcome",id:c.peer});renderHostPlayers();broadcastScores();}
-      if(m.type==="answer"&&players[c.peer]&&m.index===index&&!revealed){players[c.peer].submission={answer:m.answer,wager:m.wager};renderSubmissions();}
-      if(m.type==="final"&&players[c.peer]){players[c.peer].final={guess:m.guess,wager:m.wager};renderFinal();}
+      if(m.type==="join"){
+        playerKey=String(m.token||"").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,80)||c.peer;
+        let p=players[playerKey];
+        if(!p)p=players[playerKey]={id:playerKey,name:String(m.name||"Player").slice(0,18),score:0,used:{},submission:null,final:null};
+        p.name=String(m.name||p.name||"Player").slice(0,18);p.conn=c;p.connected=true;
+        c.send({type:"welcome",id:playerKey,used:p.used,score:p.score});
+        renderHostPlayers();renderHostScores();broadcastScores();
+        // Restore the player's place in the current round after a dropped connection.
+        if(index>=0){
+          if(index>=20){if(p.final)c.send({type:"finalwait"});else c.send({type:"final",score:p.score});}
+          else if(revealed&&p.submission)c.send({type:"reveal",correct:!!p.lastCorrect,answer:qs[index].answer,points:p.lastPoints||0});
+          else if(p.submission)c.send({type:"wait"});
+          else if(revealed)c.send({type:"reveal",correct:false,answer:qs[index].answer,points:0});
+          else c.send({type:"question",index});
+        }
+      }
+      if(m.type==="answer"&&playerKey&&players[playerKey]&&m.index===index&&!revealed){players[playerKey].submission={answer:m.answer,wager:m.wager};players[playerKey].used=m.used||players[playerKey].used||{};renderSubmissions();}
+      if(m.type==="final"&&playerKey&&players[playerKey]){players[playerKey].final={guess:m.guess,wager:m.wager};renderFinal();}
     });
-    c.on("close",()=>{if(players[c.peer]){players[c.peer].connected=false;renderSubmissions();renderHostPlayers();}});
+    c.on("close",()=>{if(playerKey&&players[playerKey]&&players[playerKey].conn===c){players[playerKey].connected=false;players[playerKey].conn=null;renderSubmissions();renderHostPlayers();}});
   });
   peer.on("error",e=>{$("hostStatus").textContent="Connection problem ("+e.type+"). The QR code is visible, but players may not be able to join.";$("hostStatus").classList.add("error");});
 };
 $("joinBtn").onclick=()=>screen("joinSetup");
 const scannedRoom=new URLSearchParams(window.location.search).get("join");
 if(scannedRoom){$("joinCode").value=scannedRoom.toUpperCase();screen("joinSetup");}
-$("connectBtn").onclick=()=>{myName=$("playerName").value.trim();let code=$("joinCode").value.trim().toLowerCase();if(!myName||!code){$("joinStatus").textContent="Enter your name and room code."; $("joinStatus").classList.remove("hidden");return}peer=new Peer();$("joinStatus").classList.remove("hidden");$("joinStatus").textContent="Connecting...";peer.on("open",()=>{conn=peer.connect("blake40-"+code,{reliable:true});conn.on("open",()=>conn.send({type:"join",name:myName}));conn.on("data",playerMessage);conn.on("error",()=>{$("joinStatus").textContent="Could not connect. Check the code."})});peer.on("error",e=>{$("joinStatus").textContent="Connection problem ("+e.type+"). Check the room code."})};
+$("connectBtn").onclick=()=>{myName=$("playerName").value.trim();let code=$("joinCode").value.trim().toLowerCase();if(!myName||!code){$("joinStatus").textContent="Enter your name and room code."; $("joinStatus").classList.remove("hidden");return}if(peer){try{peer.destroy()}catch(e){}}peer=new Peer();$("joinStatus").classList.remove("hidden");$("joinStatus").textContent="Connecting...";peer.on("open",()=>{conn=peer.connect("blake40-"+code,{reliable:true});conn.on("open",()=>conn.send({type:"join",name:myName,token:playerToken}));conn.on("data",playerMessage);conn.on("error",()=>{$("joinStatus").textContent="Could not connect. Check the code, then try again."})});peer.on("error",e=>{$("joinStatus").textContent="Connection problem ("+e.type+"). Check the room code and try again."})};
 function playerMessage(m){
-if(m.type==="welcome"){myId=m.id;screen("playerGame");$("playerWait").classList.remove("hidden")}
+if(m.type==="welcome"){myId=m.id;used=m.used||used;$("myScore").textContent=(m.score||0)+" POINTS";screen("playerGame");$("playerWait").classList.remove("hidden")}
 if(m.type==="question"){index=m.index;screen("playerGame");$("playerWait").classList.add("hidden");$("playerSubmitted").classList.add("hidden");$("playerReveal").classList.add("hidden");$("playerQuestion").classList.remove("hidden");let q=qs[index];$("pHeadline").textContent=q.headline;$("pCategory").textContent=q.cat;$("pQuestion").textContent=q.question;$("pHint").textContent=q.need?`Separate answers with commas. You need ${q.need}.`:"One answer. Trust your instincts.";wager=0;$("answerInput").value="";$("submitBtn").disabled=true;let usedHere=used[q.ci]||[];$("wagerButtons").innerHTML=[1,2,3,4,5].map(n=>`<button class="wager" data-v="${n}" ${usedHere.includes(n)?"disabled":""}>${n}</button>`).join("");$("wagerButtons").querySelectorAll("button").forEach(b=>b.onclick=()=>{wager=+b.dataset.v;$("wagerButtons").querySelectorAll("button").forEach(x=>x.classList.toggle("selected",x===b));checkSubmit()})}
 if(m.type==="wait"){$("playerQuestion").classList.add("hidden");$("playerSubmitted").classList.remove("hidden")}
+if(m.type==="finalwait"){$("finalSubmit").disabled=true;$("finalWait").classList.remove("hidden");screen("finalPlayer")}
 if(m.type==="reveal"){$("playerQuestion").classList.add("hidden");$("playerSubmitted").classList.add("hidden");$("playerReveal").classList.remove("hidden");$("pResult").textContent=m.correct?"YOU GOT IT!":"NOT QUITE.";$("pCorrectAnswer").textContent="Correct answer: "+m.answer;$("pPoints").textContent=`You earned ${m.points} points.`}
 if(m.type==="scores"){let mine=m.players.find(p=>p.id===myId);if(mine)$("myScore").textContent=mine.score+" POINTS";$("playerScores").innerHTML=m.players.sort((a,b)=>b.score-a.score).map((p,i)=>`<div class="person"><b>${i+1}. ${esc(p.name)}</b><span class="score">${p.score}</span></div>`).join("")}
 if(m.type==="final"){$("maxWager").textContent=m.score;$("finalWager").max=m.score;$("finalWager").value=0;$("finalGuess").value="";$("finalWait").classList.add("hidden");$("finalSubmit").disabled=false;screen("finalPlayer")}
@@ -135,14 +171,14 @@ if(m.type==="winner"){screen("winnerScreen");$("winnerName").textContent=m.name;
 }
 function checkSubmit(){$("submitBtn").disabled=!(wager>0&&$("answerInput").value.trim())}
 $("answerInput").addEventListener("input",checkSubmit);
-$("submitBtn").onclick=()=>{let q=qs[index],list=used[q.ci]||[];if(list.includes(wager))return;used[q.ci]=[...list,wager];conn.send({type:"answer",index,answer:$("answerInput").value,wager});$("playerQuestion").classList.add("hidden");$("playerSubmitted").classList.remove("hidden")};
+$("submitBtn").onclick=()=>{let q=qs[index],list=used[q.ci]||[];if(list.includes(wager))return;used[q.ci]=[...list,wager];conn.send({type:"answer",index,answer:$("answerInput").value,wager,used});$("playerQuestion").classList.add("hidden");$("playerSubmitted").classList.remove("hidden")};
 $("startBtn").onclick=()=>{index=0;screen("hostGame");sendQuestion()};
 function sendQuestion(){revealed=false;Object.values(players).forEach(p=>p.submission=null);let q=qs[index];$("roundInfo").textContent=`QUESTION ${index+1} / 20`;$("progressBar").style.width=(index/20*100)+"%";$("hHeadline").textContent=q.headline;$("hCategory").textContent=q.cat;$("hQuestion").textContent=q.question;$("hHint").textContent=q.need?`Requires ${q.need} correct answers${q.extra?"; +1 point for each extra correct artist":""}.`:"";$("hAnswer").classList.add("hidden");$("revealBtn").disabled=true;$("nextBtn").disabled=true;broadcast({type:"question",index});renderSubmissions()}
-function renderSubmissions(){let arr=Object.values(players),done=arr.filter(p=>p.submission).length;$("submitCount").textContent=`${done} / ${arr.length} submitted`;$("submissionList").innerHTML=arr.map(p=>`<div class="person ${p.submission?"done":""}"><b>${esc(p.name)}</b><span>${p.submission?"SUBMITTED ✓":"THINKING..."}</span></div>`).join("")||'<div class="small">No players connected.</div>';$("revealBtn").disabled=!(arr.length&&done===arr.length&&!revealed)}
+function renderSubmissions(){let arr=Object.values(players),active=arr.filter(p=>p.connected!==false),done=active.filter(p=>p.submission).length;$("submitCount").textContent=`${done} / ${active.length} connected players submitted`;$("submissionList").innerHTML=arr.map(p=>`<div class="person ${p.submission?"done":""}"><b>${esc(p.name)}</b><span>${p.submission?"SUBMITTED ✓":p.connected===false?"DISCONNECTED · CAN REJOIN":"THINKING..."}</span></div>`).join("")||'<div class="small">No players connected.</div>';$("revealBtn").disabled=!(active.length&&done===active.length&&!revealed)}
 function renderHostScores(){$("hostScores").innerHTML=Object.values(players).sort((a,b)=>b.score-a.score).map((p,i)=>`<div class="person"><b>${i+1}. ${esc(p.name)}</b><span class="score">${p.score}</span></div>`).join("")}
-$("revealBtn").onclick=()=>{let q=qs[index];revealed=true;Object.values(players).forEach(p=>{let g=grade(q,p.submission.answer);p.lastCorrect=g.ok;p.lastPoints=g.ok?p.submission.wager+g.bonus:0;p.score+=p.lastPoints;p.conn?.send({type:"reveal",correct:g.ok,answer:q.answer,points:p.lastPoints})});$("hAnswer").innerHTML="<b>THE CORRECT ANSWER:</b><br>"+esc(q.answer)+(q.extra?"<br><br>+1 point for each correct artist beyond the required three.":"");$("hAnswer").classList.remove("hidden");$("submissionList").innerHTML=Object.values(players).map(p=>`<div class="person done"><b>${esc(p.name)}</b><span>${p.lastCorrect?"CORRECT":"INCORRECT"} · +${p.lastPoints} PTS</span></div>`).join("");$("revealBtn").disabled=true;$("nextBtn").disabled=false;broadcastScores();renderHostScores()};
+$("revealBtn").onclick=()=>{let q=qs[index];revealed=true;let soundQueue=Object.values(players).filter(p=>p.submission);soundQueue.forEach((p,i)=>{let g=grade(q,p.submission.answer);p.lastCorrect=g.ok;p.lastPoints=g.ok?p.submission.wager+g.bonus:0;p.score+=p.lastPoints;p.conn?.send({type:"reveal",correct:g.ok,answer:q.answer,points:p.lastPoints});setTimeout(()=>playReaction(g.ok),i*820)});$("hAnswer").innerHTML="<b>THE CORRECT ANSWER:</b><br>"+esc(q.answer)+(q.extra?"<br><br>+1 point for each correct artist beyond the required three.":"");$("hAnswer").classList.remove("hidden");$("submissionList").innerHTML=Object.values(players).map(p=>`<div class="person done"><b>${esc(p.name)}</b><span>${p.submission?(p.lastCorrect?"CORRECT":"INCORRECT")+" · +"+p.lastPoints+" PTS":"NO ANSWER · REJOIN TO CONTINUE"}</span></div>`).join("");$("revealBtn").disabled=true;$("nextBtn").disabled=false;broadcastScores();renderHostScores()};
 $("nextBtn").onclick=()=>{if(index<19){index++;sendQuestion()}else startFinal()};
-function startFinal(){screen("finalHost");Object.values(players).forEach(p=>{p.final=null;p.conn?.send({type:"final",score:p.score})});renderFinal()}
+function startFinal(){index=20;screen("finalHost");Object.values(players).forEach(p=>{p.final=null;p.conn?.send({type:"final",score:p.score})});renderFinal()}
 function renderFinal(){$("finalPlayers").innerHTML=Object.values(players).map(p=>`<div class="person"><b>${esc(p.name)}</b><span>${p.final?"LOCKED ✓":"WAITING..."}</span></div>`).join("");$("finalReveal").disabled=!(Object.keys(players).length&&Object.values(players).every(p=>p.final))}
 $("finalReveal").onclick=()=>{let arr=Object.values(players);arr.forEach(p=>p.distance=Math.abs(p.final.guess-46));let min=Math.min(...arr.map(p=>p.distance));arr.forEach(p=>{p.finalPoints=p.distance===min?p.final.wager:0;p.score+=p.finalPoints});$("finalResultArea").classList.remove("hidden");$("finalScores").innerHTML=arr.sort((a,b)=>b.score-a.score).map(p=>`<div class="person"><b>${esc(p.name)} · Guess ${p.final.guess} (${p.distance} away)</b><span>+${p.finalPoints} · ${p.score} TOTAL</span></div>`).join("");broadcast({type:"finalreveal"});broadcastScores();$("finalReveal").disabled=true};
 $("finalSubmit").onclick=()=>{let w=Number($("finalWager").value),g=Number($("finalGuess").value),max=Number($("maxWager").textContent);if(!Number.isInteger(w)||w<0||w>max||!Number.isInteger(g)||g<0){alert("Use a whole-number wager from 0 to your score and a whole-number guess.");return}conn.send({type:"final",wager:w,guess:g});$("finalSubmit").disabled=true;$("finalWait").classList.remove("hidden")};
